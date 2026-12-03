@@ -543,8 +543,9 @@ final class AppModel {
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
-        ) { _ in
-            Task { @MainActor in
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.mouseTracker.clearRecentSelection()
                 AccessibilityInspector.enableManualAccessibilityForFrontmostApp()
             }
         }
@@ -659,7 +660,7 @@ final class AppModel {
 
             let context = ActionContext(
                 mode: mode,
-                hasSelectedText: ax.hasSelectedText,
+                selectionState: ax.selectionState,
                 isFocusedElementEditable: ax.isEditable,
                 isFocusedImage: ax.isFocusedImage,
                 isHoveringImage: ax.isHoveringImage,
@@ -694,16 +695,31 @@ final class AppModel {
                 return
             }
 
-            await ShortcutSender.send(decision.action, releaseMouseFirst: decision.shouldReleaseMouseFirst)
-
             if decision.action == .copy {
-                mouseTracker.clearRecentSelection()
-                copyCount += 1
-                lastTriggeredLabel = "⌘C"
-                scheduleClipboardPreviewRefresh()
-            } else if decision.action == .paste {
-                pasteCount += 1
-                lastTriggeredLabel = "⌘V"
+                let beforeSnapshot = ClipboardSnapshot.capture()
+                await ShortcutSender.send(.copy, releaseMouseFirst: decision.shouldReleaseMouseFirst)
+                try? await Task.sleep(for: .milliseconds(120))
+
+                let outcome = ClipboardGuard.evaluateCopyResult(before: beforeSnapshot)
+                switch outcome {
+                case .unchanged:
+                    appendLog("Пропуск: ничего не выделено\(roleSuffix)")
+                    return
+                case .emptyRestored:
+                    appendLog("Отмена: пустой текст — буфер сохранён\(roleSuffix)")
+                    return
+                case .copied:
+                    mouseTracker.clearRecentSelection()
+                    copyCount += 1
+                    lastTriggeredLabel = "⌘C"
+                    refreshClipboardPreview()
+                }
+            } else {
+                await ShortcutSender.send(decision.action, releaseMouseFirst: decision.shouldReleaseMouseFirst)
+                if decision.action == .paste {
+                    pasteCount += 1
+                    lastTriggeredLabel = "⌘V"
+                }
             }
 
             if hapticFeedback {

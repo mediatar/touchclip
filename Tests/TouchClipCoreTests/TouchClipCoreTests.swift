@@ -657,8 +657,8 @@ struct TouchClipCoreTests {
         #expect(decision.action == .copy)
     }
 
-    @Test("Smart mode copies and releases mouse when left mouse button is still down")
-    func smartCopiesWhenMouseButtonDown() {
+    @Test("Smart mode pastes in editable field when mouse button is down without drag")
+    func smartPastesOnStationaryMouseButtonDown() {
         let decision = ActionDecider.decide(
             ActionContext(
                 mode: .smart,
@@ -668,21 +668,67 @@ struct TouchClipCoreTests {
                 isActiveDrag: false
             )
         )
-        #expect(decision.action == .copy)
-        #expect(decision.shouldReleaseMouseFirst == true)
+        #expect(decision.action == .paste)
+        #expect(decision.shouldReleaseMouseFirst == false)
     }
 
-    @Test("Smart mode copies within extended 12s selection recency window")
-    func smartCopiesWithinExtendedWindow() {
+    @Test("Smart mode respects 6s selection recency window when selectionState is unknown")
+    func smartCopiesWithinSixSecondWindow() {
+        let within = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                selectionState: .unknown,
+                isFocusedElementEditable: false,
+                secondsSinceSelectionMouseGesture: 4.5
+            )
+        )
+        #expect(within.action == .copy)
+
+        let expired = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                selectionState: .unknown,
+                isFocusedElementEditable: false,
+                secondsSinceSelectionMouseGesture: 7.5
+            )
+        )
+        #expect(expired.action == .none)
+    }
+
+    @Test("Smart mode never copies in editable field when selectionState is definitelyEmpty even after recent drag")
+    func smartDefinitelyEmptyInEditableFieldPastes() {
         let decision = ActionDecider.decide(
             ActionContext(
                 mode: .smart,
-                hasSelectedText: false,
-                isFocusedElementEditable: false,
-                secondsSinceSelectionMouseGesture: 8.0
+                selectionState: .definitelyEmpty,
+                isFocusedElementEditable: true,
+                secondsSinceSelectionMouseGesture: 1.0
             )
         )
-        #expect(decision.action == .copy)
+        #expect(decision.action == .paste)
+    }
+
+    @Test("Smart mode never copies on read-only page when selectionState is definitelyEmpty even after recent drag")
+    func smartDefinitelyEmptyOnReadOnlyPageSkips() {
+        let decision = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                selectionState: .definitelyEmpty,
+                isFocusedElementEditable: false,
+                secondsSinceSelectionMouseGesture: 1.0
+            )
+        )
+        #expect(decision.action == .none)
+    }
+
+    @Test("ClipboardContentValidator rejects empty/whitespace and accepts meaningful text, images, and files")
+    func clipboardContentValidator() {
+        #expect(ClipboardContentValidator.isMeaningful(text: nil, hasImage: false, hasFileURL: false) == false)
+        #expect(ClipboardContentValidator.isMeaningful(text: "", hasImage: false, hasFileURL: false) == false)
+        #expect(ClipboardContentValidator.isMeaningful(text: "   \n\t  ", hasImage: false, hasFileURL: false) == false)
+        #expect(ClipboardContentValidator.isMeaningful(text: "hello", hasImage: false, hasFileURL: false) == true)
+        #expect(ClipboardContentValidator.isMeaningful(text: nil, hasImage: true, hasFileURL: false) == true)
+        #expect(ClipboardContentValidator.isMeaningful(text: nil, hasImage: false, hasFileURL: true) == true)
     }
 
     @Test("Smart mode never pastes on read-only webpage without selection")

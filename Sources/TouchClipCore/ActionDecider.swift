@@ -7,9 +7,23 @@ public enum ClipboardAction: String, Sendable, Equatable {
     case none
 }
 
+public enum SelectionState: String, Sendable, Equatable {
+    case hasSelection
+    case definitelyEmpty
+    case unknown
+}
+
+public enum ClipboardContentValidator {
+    public static func isMeaningful(text: String?, hasImage: Bool, hasFileURL: Bool) -> Bool {
+        if hasImage || hasFileURL { return true }
+        guard let text else { return false }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 public struct ActionContext: Sendable, Equatable {
     public var mode: GestureActionMode
-    public var hasSelectedText: Bool
+    public var selectionState: SelectionState
     public var isFocusedElementEditable: Bool?
     public var isFocusedImage: Bool
     public var isHoveringImage: Bool
@@ -18,19 +32,28 @@ public struct ActionContext: Sendable, Equatable {
     public var secondsSinceSelectionMouseGesture: Double?
     public var selectionRecencyWindow: Double
 
+    public var hasSelectedText: Bool {
+        selectionState == .hasSelection
+    }
+
     public init(
         mode: GestureActionMode = .smart,
         hasSelectedText: Bool = false,
+        selectionState: SelectionState? = nil,
         isFocusedElementEditable: Bool? = nil,
         isFocusedImage: Bool = false,
         isHoveringImage: Bool = false,
         isLeftMouseCurrentlyDown: Bool = false,
         isActiveDrag: Bool = false,
         secondsSinceSelectionMouseGesture: Double? = nil,
-        selectionRecencyWindow: Double = 12.0
+        selectionRecencyWindow: Double = 6.0
     ) {
         self.mode = mode
-        self.hasSelectedText = hasSelectedText
+        if let selectionState {
+            self.selectionState = selectionState
+        } else {
+            self.selectionState = hasSelectedText ? .hasSelection : .unknown
+        }
         self.isFocusedElementEditable = isFocusedElementEditable
         self.isFocusedImage = isFocusedImage
         self.isHoveringImage = isHoveringImage
@@ -71,7 +94,7 @@ public enum ActionDecider {
             )
 
         case .smart:
-            if ctx.hasSelectedText {
+            if ctx.selectionState == .hasSelection {
                 return ActionDecision(
                     action: .copy,
                     reason: "Обнаружен выделенный текст (AX)",
@@ -79,15 +102,18 @@ public enum ActionDecider {
                 )
             }
 
-            if ctx.isActiveDrag || ctx.isLeftMouseCurrentlyDown {
+            if ctx.isActiveDrag {
                 return ActionDecision(
                     action: .copy,
-                    reason: ctx.isActiveDrag ? "Активное выделение перетаскиванием" : "Удерживается кнопка мыши",
+                    reason: "Активное выделение перетаскиванием",
                     shouldReleaseMouseFirst: true
                 )
             }
 
-            if let elapsed = ctx.secondsSinceSelectionMouseGesture, elapsed <= ctx.selectionRecencyWindow {
+            if ctx.selectionState == .unknown,
+               let elapsed = ctx.secondsSinceSelectionMouseGesture,
+               elapsed <= ctx.selectionRecencyWindow,
+               (ctx.isFocusedElementEditable != true || elapsed <= 2.5) {
                 return ActionDecision(
                     action: .copy,
                     reason: "Недавнее выделение мышью",

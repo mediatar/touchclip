@@ -2,13 +2,18 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import TouchClipCore
 
 struct AccessibilitySnapshot: Sendable {
-    let hasSelectedText: Bool
+    let selectionState: SelectionState
     let isEditable: Bool?
     let isFocusedImage: Bool
     let isHoveringImage: Bool
     let role: String?
+
+    var hasSelectedText: Bool {
+        selectionState == .hasSelection
+    }
 }
 
 enum AccessibilityInspector {
@@ -85,7 +90,7 @@ enum AccessibilityInspector {
     static func inspectFocusedElement() -> AccessibilitySnapshot {
         guard isTrusted() else {
             return AccessibilitySnapshot(
-                hasSelectedText: false,
+                selectionState: .unknown,
                 isEditable: nil,
                 isFocusedImage: false,
                 isHoveringImage: false,
@@ -99,14 +104,19 @@ enum AccessibilityInspector {
         let hoveringImage = hitElement.map { isImageInHierarchy(startingAt: $0) } ?? false
         let focused = resolveFocusedElement()
 
-        var hasSelected = focused.map { hasSelectionInHierarchy(startingAt: $0) } ?? false
-        if !hasSelected, let hit = hitElement {
-            hasSelected = hasSelectionInHierarchy(startingAt: hit)
+        var state = focused.map { selectionStateInHierarchy(startingAt: $0) } ?? .unknown
+        if state != .hasSelection, let hit = hitElement {
+            let hitState = selectionStateInHierarchy(startingAt: hit)
+            if hitState == .hasSelection {
+                state = .hasSelection
+            } else if state == .unknown && hitState == .definitelyEmpty {
+                state = .definitelyEmpty
+            }
         }
 
         guard let focused else {
             return AccessibilitySnapshot(
-                hasSelectedText: hasSelected,
+                selectionState: state,
                 isEditable: nil,
                 isFocusedImage: false,
                 isHoveringImage: hoveringImage,
@@ -118,7 +128,7 @@ enum AccessibilityInspector {
         let editable = determineEditability(on: focused, role: role)
 
         return AccessibilitySnapshot(
-            hasSelectedText: hasSelected,
+            selectionState: state,
             isEditable: editable,
             isFocusedImage: role == "AXImage",
             isHoveringImage: hoveringImage,
@@ -167,16 +177,21 @@ enum AccessibilityInspector {
         return false
     }
 
-    private static func hasSelectionInHierarchy(startingAt element: AXUIElement) -> Bool {
+    private static func selectionStateInHierarchy(startingAt element: AXUIElement) -> SelectionState {
         var current: AXUIElement? = element
-        for _ in 0..<4 {
+        var firstSawEmpty = false
+        for idx in 0..<4 {
             guard let el = current else { break }
-            if hasSelectedText(on: el) {
-                return true
+            let state = selectionState(on: el)
+            if state == .hasSelection {
+                return .hasSelection
+            }
+            if idx == 0 && state == .definitelyEmpty {
+                firstSawEmpty = true
             }
             current = copyElementAttribute(el, attribute: kAXParentAttribute as CFString)
         }
-        return false
+        return firstSawEmpty ? .definitelyEmpty : .unknown
     }
 
     @MainActor
@@ -255,20 +270,27 @@ enum AccessibilityInspector {
         return nil
     }
 
-    private static func hasSelectedText(on element: AXUIElement) -> Bool {
-        if let selectedText = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString),
-           !selectedText.isEmpty {
-            return true
+    private static func selectionState(on element: AXUIElement) -> SelectionState {
+        var sawEmptyText = false
+        if let selectedText = copyStringAttribute(element, attribute: kAXSelectedTextAttribute as CFString) {
+            if !selectedText.isEmpty {
+                return .hasSelection
+            }
+            sawEmptyText = true
         }
 
+        var sawZeroRange = false
         var rangeRef: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef)
         if status == .success, let valueRef = rangeRef, CFGetTypeID(valueRef) == AXValueGetTypeID() {
             let axValue = unsafeDowncast(valueRef, to: AXValue.self)
             if AXValueGetType(axValue) == .cfRange {
                 var range = CFRange()
-                if AXValueGetValue(axValue, .cfRange, &range), range.length > 0 {
-                    return true
+                if AXValueGetValue(axValue, .cfRange, &range) {
+                    if range.length > 0 {
+                        return .hasSelection
+                    }
+                    sawZeroRange = true
                 }
             }
         }
@@ -283,13 +305,19 @@ enum AccessibilityInspector {
                 markerRange,
                 &stringRef
             ) == .success,
-               let text = stringRef as? String,
-               !text.isEmpty {
-                return true
+               let text = stringRef as? String {
+                if !text.isEmpty {
+                    return .hasSelection
+                }
+                sawEmptyText = true
             }
         }
 
-        return false
+        if sawZeroRange || sawEmptyText {
+            return .definitelyEmpty
+        }
+
+        return .unknown
     }
 
     private static func determineEditability(on element: AXUIElement, role: String?) -> Bool? {

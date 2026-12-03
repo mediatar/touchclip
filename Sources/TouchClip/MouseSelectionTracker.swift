@@ -27,7 +27,7 @@ final class MouseSelectionTracker: @unchecked Sendable {
 
     private var lastSelectionGestureDate: Date?
 
-    private let dragDistanceThreshold: CGFloat = 3.0
+    private let dragDistanceThreshold: CGFloat = 8.0
 
     func start() {
         lock.lock()
