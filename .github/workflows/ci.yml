@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build TouchClip.app
+        run: |
+          chmod +x scripts/build-app.sh
+          ./scripts/build-app.sh
+
+      - name: Verify bundle & signature
+        run: |
+          codesign --verify --deep --strict build/TouchClip.app
+          test -f build/TouchClip.app/Contents/Resources/AppIcon.icns
+          file build/TouchClip.app/Contents/MacOS/TouchClip
