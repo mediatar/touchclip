@@ -27,7 +27,7 @@ public struct ActionContext: Sendable, Equatable {
         isLeftMouseCurrentlyDown: Bool = false,
         isActiveDrag: Bool = false,
         secondsSinceSelectionMouseGesture: Double? = nil,
-        selectionRecencyWindow: Double = 3.5
+        selectionRecencyWindow: Double = 12.0
     ) {
         self.mode = mode
         self.hasSelectedText = hasSelectedText
@@ -79,10 +79,10 @@ public enum ActionDecider {
                 )
             }
 
-            if ctx.isActiveDrag {
+            if ctx.isActiveDrag || ctx.isLeftMouseCurrentlyDown {
                 return ActionDecision(
                     action: .copy,
-                    reason: "Активное выделение перетаскиванием",
+                    reason: ctx.isActiveDrag ? "Активное выделение перетаскиванием" : "Удерживается кнопка мыши",
                     shouldReleaseMouseFirst: true
                 )
             }

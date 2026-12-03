@@ -317,9 +317,10 @@ struct MenuBarView: View {
             }
 
             if let repoURL = URL(string: "https://github.com/mediatar/touchclip") {
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
                 Link(destination: repoURL) {
                     HStack(spacing: 4) {
-                        Text("TouchClip v1.0.0")
+                        Text("TouchClip v\(version)")
                         Text("·")
                         Text("Bologa Maxim (@mediatar)")
                     }

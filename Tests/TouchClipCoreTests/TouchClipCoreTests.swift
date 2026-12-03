@@ -656,4 +656,60 @@ struct TouchClipCoreTests {
         )
         #expect(decision.action == .copy)
     }
+
+    @Test("Smart mode copies and releases mouse when left mouse button is still down")
+    func smartCopiesWhenMouseButtonDown() {
+        let decision = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                hasSelectedText: false,
+                isFocusedElementEditable: true,
+                isLeftMouseCurrentlyDown: true,
+                isActiveDrag: false
+            )
+        )
+        #expect(decision.action == .copy)
+        #expect(decision.shouldReleaseMouseFirst == true)
+    }
+
+    @Test("Smart mode copies within extended 12s selection recency window")
+    func smartCopiesWithinExtendedWindow() {
+        let decision = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                hasSelectedText: false,
+                isFocusedElementEditable: false,
+                secondsSinceSelectionMouseGesture: 8.0
+            )
+        )
+        #expect(decision.action == .copy)
+    }
+
+    @Test("Smart mode never pastes on read-only webpage without selection")
+    func smartSkipsReadOnlyWebpageWithoutSelection() {
+        let decision = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                hasSelectedText: false,
+                isFocusedElementEditable: false,
+                isHoveringImage: false,
+                secondsSinceSelectionMouseGesture: nil
+            )
+        )
+        #expect(decision.action == .none)
+    }
+
+    @Test("Smart mode copies hovered image on read-only webpage")
+    func smartCopiesHoveredImageOnReadOnlyWebpage() {
+        let decision = ActionDecider.decide(
+            ActionContext(
+                mode: .smart,
+                hasSelectedText: false,
+                isFocusedElementEditable: false,
+                isHoveringImage: true,
+                secondsSinceSelectionMouseGesture: nil
+            )
+        )
+        #expect(decision.action == .copyHoveredImage)
+    }
 }

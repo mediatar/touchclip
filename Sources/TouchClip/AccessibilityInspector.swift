@@ -19,6 +19,12 @@ enum AccessibilityInspector {
         "AXSearchField"
     ]
 
+    private static let editableSubroles: Set<String> = [
+        "AXSearchField",
+        "AXSecureTextField",
+        "AXContentEditable"
+    ]
+
     private static let nonEditableRoles: Set<String> = [
         "AXButton",
         "AXCheckBox",
@@ -30,7 +36,18 @@ enum AccessibilityInspector {
         "AXTabGroup",
         "AXToolbar",
         "AXImage",
-        "AXDisclosureTriangle"
+        "AXDisclosureTriangle",
+        "AXWebArea",
+        "AXStaticText",
+        "AXLink",
+        "AXHeading",
+        "AXDocument",
+        "AXScrollArea",
+        "AXList",
+        "AXTable",
+        "AXOutline",
+        "AXCell",
+        "AXRow"
     ]
 
     private static let copyImageMenuTitles: Set<String> = [
@@ -59,6 +76,12 @@ enum AccessibilityInspector {
         }
     }
 
+    static func enableManualAccessibilityForFrontmostApp() {
+        guard isTrusted(), let app = NSWorkspace.shared.frontmostApplication else { return }
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
     static func inspectFocusedElement() -> AccessibilitySnapshot {
         guard isTrusted() else {
             return AccessibilitySnapshot(
@@ -70,16 +93,20 @@ enum AccessibilityInspector {
             )
         }
 
-        if let app = NSWorkspace.shared.frontmostApplication {
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        enableManualAccessibilityForFrontmostApp()
+
+        let hitElement = elementUnderCursor()
+        let hoveringImage = hitElement.map { isImageInHierarchy(startingAt: $0) } ?? false
+        let focused = resolveFocusedElement()
+
+        var hasSelected = focused.map { hasSelectionInHierarchy(startingAt: $0) } ?? false
+        if !hasSelected, let hit = hitElement {
+            hasSelected = hasSelectionInHierarchy(startingAt: hit)
         }
 
-        let hoveringImage = isImageUnderCursor()
-
-        guard let focused = resolveFocusedElement() else {
+        guard let focused else {
             return AccessibilitySnapshot(
-                hasSelectedText: false,
+                hasSelectedText: hasSelected,
                 isEditable: nil,
                 isFocusedImage: false,
                 isHoveringImage: hoveringImage,
@@ -88,7 +115,6 @@ enum AccessibilityInspector {
         }
 
         let role = copyStringAttribute(focused, attribute: kAXRoleAttribute as CFString)
-        let hasSelected = hasSelectedText(on: focused)
         let editable = determineEditability(on: focused, role: role)
 
         return AccessibilitySnapshot(
@@ -120,17 +146,32 @@ enum AccessibilityInspector {
 
     // MARK: - Helpers
 
-    private static func isImageUnderCursor() -> Bool {
-        guard let pt = CGEvent(source: nil)?.location else { return false }
+    private static func elementUnderCursor() -> AXUIElement? {
+        guard let pt = CGEvent(source: nil)?.location else { return nil }
         let systemWide = AXUIElementCreateSystemWide()
         var hitElement: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(pt.x), Float(pt.y), &hitElement)
-        guard status == .success, let hit = hitElement else { return false }
+        guard status == .success else { return nil }
+        return hitElement
+    }
 
-        var current: AXUIElement? = hit
+    private static func isImageInHierarchy(startingAt element: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
         for _ in 0..<3 {
             guard let el = current else { break }
             if copyStringAttribute(el, attribute: kAXRoleAttribute as CFString) == "AXImage" {
+                return true
+            }
+            current = copyElementAttribute(el, attribute: kAXParentAttribute as CFString)
+        }
+        return false
+    }
+
+    private static func hasSelectionInHierarchy(startingAt element: AXUIElement) -> Bool {
+        var current: AXUIElement? = element
+        for _ in 0..<4 {
+            guard let el = current else { break }
+            if hasSelectedText(on: el) {
                 return true
             }
             current = copyElementAttribute(el, attribute: kAXParentAttribute as CFString)
@@ -232,6 +273,22 @@ enum AccessibilityInspector {
             }
         }
 
+        var markerRangeRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXSelectedTextMarkerRange" as CFString, &markerRangeRef) == .success,
+           let markerRange = markerRangeRef {
+            var stringRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                "AXStringForTextMarkerRange" as CFString,
+                markerRange,
+                &stringRef
+            ) == .success,
+               let text = stringRef as? String,
+               !text.isEmpty {
+                return true
+            }
+        }
+
         return false
     }
 
@@ -240,9 +297,20 @@ enum AccessibilityInspector {
             return true
         }
 
-        var isSettable = DarwinBoolean(false)
-        if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &isSettable) == .success,
-           isSettable.boolValue {
+        if let subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString),
+           editableSubroles.contains(subrole) {
+            return true
+        }
+
+        var isSelectedTextSettable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &isSelectedTextSettable) == .success,
+           isSelectedTextSettable.boolValue {
+            return true
+        }
+
+        var isValueSettable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &isValueSettable) == .success,
+           isValueSettable.boolValue {
             return true
         }
 

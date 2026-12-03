@@ -221,6 +221,7 @@ final class AppModel {
     private let processor = GestureProcessor()
 
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored private var appActivateObserver: NSObjectProtocol?
     @ObservationIgnored private var trustPollTask: Task<Void, Never>?
 
     init() {
@@ -251,6 +252,7 @@ final class AppModel {
 
         startServices()
         observeSystemWake()
+        observeFrontmostAppChanges()
         startTrustPollingIfNeeded()
     }
 
@@ -281,6 +283,10 @@ final class AppModel {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+        if let appActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivateObserver)
+            self.appActivateObserver = nil
+        }
         trustPollTask?.cancel()
         multitouchManager.stop()
         mouseTracker.stop()
@@ -291,6 +297,7 @@ final class AppModel {
 
     private func startServices() {
         refreshAccessibilityStatus()
+        AccessibilityInspector.enableManualAccessibilityForFrontmostApp()
         mouseTracker.start()
 
         let count = multitouchManager.start { [weak self] contacts, timestamp in
@@ -324,6 +331,18 @@ final class AppModel {
         }
     }
 
+    private func observeFrontmostAppChanges() {
+        appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                AccessibilityInspector.enableManualAccessibilityForFrontmostApp()
+            }
+        }
+    }
+
     private func startTrustPollingIfNeeded() {
         guard !isAccessibilityTrusted else { return }
         trustPollTask?.cancel()
@@ -333,6 +352,8 @@ final class AppModel {
                 guard let self, !Task.isCancelled else { return }
                 self.refreshAccessibilityStatus()
                 if self.isAccessibilityTrusted {
+                    self.mouseTracker.restart()
+                    AccessibilityInspector.enableManualAccessibilityForFrontmostApp()
                     self.appendLog("Доступ Accessibility выдан")
                     return
                 }
@@ -350,6 +371,7 @@ final class AppModel {
     }
 
     private nonisolated func handleMultitouchFrame(contacts: [TouchContact], timestamp: Double) {
+        mouseTracker.pollHardwareButtonState()
         let result = processor.process(contacts: contacts, timestamp: timestamp)
         guard result.event != nil || result.visualizerContacts != nil else { return }
 
@@ -429,8 +451,9 @@ final class AppModel {
             )
             let decision = ActionDecider.decide(context)
 
+            let roleSuffix = ax.role.map { " (\($0))" } ?? ""
             guard decision.action != .none else {
-                appendLog("Пропуск: \(decision.reason)")
+                appendLog("Пропуск: \(decision.reason)\(roleSuffix)")
                 return
             }
 
@@ -465,7 +488,7 @@ final class AppModel {
             }
 
             let shortCmd = decision.action == .copy ? "⌘C" : "⌘V"
-            appendLog("\(shortCmd) · \(decision.reason)")
+            appendLog("\(shortCmd) · \(decision.reason)\(roleSuffix)")
         }
     }
 

@@ -11,11 +11,23 @@ final class MouseSelectionTracker: @unchecked Sendable {
 
     private let lock = NSLock()
     private nonisolated(unsafe) var monitor: Any?
+
+    // NSEvent global monitor state
     private var mouseDownPoint: CGPoint?
+    private var mouseDownClickCount: Int = 0
     private var didDragThisPress = false
+
+    // Hardware polling fallback state (runs at multitouch frame rate)
+    private var polledButtonWasDown = false
+    private var polledDownPoint: CGPoint?
+    private var polledDidDrag = false
+    private var polledLastUpTime: Date?
+    private var polledLastUpPoint: CGPoint?
+    private var polledWasDoubleClick = false
+
     private var lastSelectionGestureDate: Date?
 
-    private let dragDistanceThreshold: CGFloat = 6.0
+    private let dragDistanceThreshold: CGFloat = 3.0
 
     func start() {
         lock.lock()
@@ -39,6 +51,7 @@ final class MouseSelectionTracker: @unchecked Sendable {
         let existing = monitor
         monitor = nil
         mouseDownPoint = nil
+        mouseDownClickCount = 0
         didDragThisPress = false
         lock.unlock()
 
@@ -47,11 +60,60 @@ final class MouseSelectionTracker: @unchecked Sendable {
         }
     }
 
+    func restart() {
+        stop()
+        start()
+    }
+
+    func pollHardwareButtonState() {
+        let isDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let loc = CGEvent(source: nil)?.location ?? .zero
+        let now = Date()
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        if isDown {
+            if !polledButtonWasDown {
+                polledButtonWasDown = true
+                polledDownPoint = loc
+                polledDidDrag = false
+
+                if let prevUp = polledLastUpTime,
+                   let prevPt = polledLastUpPoint,
+                   now.timeIntervalSince(prevUp) <= 0.45,
+                   hypot(loc.x - prevPt.x, loc.y - prevPt.y) <= 8.0 {
+                    polledWasDoubleClick = true
+                    lastSelectionGestureDate = now
+                } else {
+                    polledWasDoubleClick = false
+                }
+            } else if let start = polledDownPoint {
+                if hypot(loc.x - start.x, loc.y - start.y) >= dragDistanceThreshold {
+                    polledDidDrag = true
+                    lastSelectionGestureDate = now
+                }
+            }
+        } else if polledButtonWasDown {
+            if polledDidDrag || polledWasDoubleClick {
+                lastSelectionGestureDate = now
+            } else if !didDragThisPress && mouseDownClickCount < 2 {
+                lastSelectionGestureDate = nil
+            }
+            polledButtonWasDown = false
+            polledDownPoint = nil
+            polledDidDrag = false
+            polledWasDoubleClick = false
+            polledLastUpTime = now
+            polledLastUpPoint = loc
+        }
+    }
+
     func snapshot() -> Snapshot {
         let systemLeftDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
 
         lock.lock()
-        let activeDrag = didDragThisPress && systemLeftDown
+        let activeDrag = (didDragThisPress || polledDidDrag) && systemLeftDown
         let elapsed = lastSelectionGestureDate.map { Date().timeIntervalSince($0) }
         lock.unlock()
 
@@ -66,12 +128,14 @@ final class MouseSelectionTracker: @unchecked Sendable {
         lock.lock()
         lastSelectionGestureDate = nil
         didDragThisPress = false
+        polledDidDrag = false
         mouseDownPoint = nil
+        mouseDownClickCount = 0
         lock.unlock()
     }
 
     private func handleMouseEvent(_ event: NSEvent) {
-        let loc = event.locationInWindow
+        let loc = NSEvent.mouseLocation
         let clickCount = event.clickCount
         let type = event.type
 
@@ -81,11 +145,10 @@ final class MouseSelectionTracker: @unchecked Sendable {
         switch type {
         case .leftMouseDown:
             mouseDownPoint = loc
+            mouseDownClickCount = clickCount
             didDragThisPress = false
             if clickCount >= 2 {
                 lastSelectionGestureDate = Date()
-            } else {
-                lastSelectionGestureDate = nil
             }
 
         case .leftMouseDragged:
@@ -99,10 +162,13 @@ final class MouseSelectionTracker: @unchecked Sendable {
             }
 
         case .leftMouseUp:
-            if didDragThisPress {
+            if didDragThisPress || mouseDownClickCount >= 2 {
                 lastSelectionGestureDate = Date()
+            } else {
+                lastSelectionGestureDate = nil
             }
             mouseDownPoint = nil
+            mouseDownClickCount = 0
             didDragThisPress = false
 
         default:
