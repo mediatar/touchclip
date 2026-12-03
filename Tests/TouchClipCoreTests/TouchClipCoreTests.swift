@@ -712,4 +712,76 @@ struct TouchClipCoreTests {
         )
         #expect(decision.action == .copyHoveredImage)
     }
+
+    // MARK: - TrackpadActiveZone Tests
+
+    @Test("Asymmetric 4-sided TrackpadActiveZone enforces exact margins")
+    func asymmetricActiveZoneBounds() {
+        let zone = TrackpadActiveZone(left: 0.25, right: 0.10, top: 0.05, bottom: 0.20, ignoreBottomCorners: false)
+
+        #expect(zone.contains(x: 0.25, y: 0.50) == true)
+        #expect(zone.contains(x: 0.24, y: 0.50) == false)
+        #expect(zone.contains(x: 0.90, y: 0.50) == true)
+        #expect(zone.contains(x: 0.91, y: 0.50) == false)
+        #expect(zone.contains(x: 0.50, y: 0.95) == true)
+        #expect(zone.contains(x: 0.50, y: 0.96) == false)
+        #expect(zone.contains(x: 0.50, y: 0.20) == true)
+        #expect(zone.contains(x: 0.50, y: 0.19) == false)
+    }
+
+    @Test("TrackpadActiveZone clamping keeps at least 20% active width and height")
+    func activeZoneClamping() {
+        let extreme = TrackpadActiveZone(left: 0.60, right: 0.60, top: 0.50, bottom: 0.50)
+        let bounds = extreme.clampedBounds()
+
+        #expect(bounds.left + bounds.right <= 0.8001)
+        #expect(bounds.top + bounds.bottom <= 0.8001)
+        #expect(extreme.contains(x: 0.50, y: 0.50) == true)
+    }
+
+    @Test("Bottom corners palm rejection excludes bottom corners while keeping top corners and center")
+    func bottomCornersPalmRejection() {
+        let zone = TrackpadActiveZone(left: 0.0, right: 0.0, top: 0.0, bottom: 0.0, ignoreBottomCorners: true)
+
+        // Bottom-left and bottom-right rejected
+        #expect(zone.contains(x: 0.12, y: 0.12) == false)
+        #expect(zone.contains(x: 0.88, y: 0.12) == false)
+        // Top-left, top-right, and center allowed
+        #expect(zone.contains(x: 0.12, y: 0.88) == true)
+        #expect(zone.contains(x: 0.88, y: 0.88) == true)
+        #expect(zone.contains(x: 0.50, y: 0.50) == true)
+    }
+
+    @Test("All TrackpadZonePresets keep center active")
+    func presetsKeepCenterActive() {
+        for preset in TrackpadZonePreset.allCases {
+            #expect(preset.zone.contains(x: 0.50, y: 0.50) == true)
+        }
+    }
+
+    @Test("TipDoubleTapRecognizer uses asymmetric TrackpadActiveZone margins")
+    func recognizerUsesAsymmetricZone() {
+        let zone = TrackpadActiveZone(left: 0.22, right: 0.10, top: 0.10, bottom: 0.10)
+        let recognizer = TipDoubleTapRecognizer(config: RecognizerConfig(activeZone: zone))
+
+        // Left-side palm at x = 0.18 is inside ignored left margin (< 0.22)
+        let leftPalm = makeContact(pathIndex: 1, x: 0.18, y: 0.50)
+        let centerTapper = makeContact(pathIndex: 2, x: 0.50, y: 0.50)
+        #expect(recognizer.processFrame(contacts: [leftPalm], timestamp: 0.00) == nil)
+        #expect(recognizer.processFrame(contacts: [leftPalm, centerTapper], timestamp: 0.08) == nil)
+        #expect(recognizer.processFrame(contacts: [leftPalm], timestamp: 0.13) == nil)
+        #expect(recognizer.processFrame(contacts: [leftPalm, centerTapper], timestamp: 0.20) == nil)
+        #expect(recognizer.processFrame(contacts: [leftPalm], timestamp: 0.25) == nil)
+
+        recognizer.reset()
+
+        // Anchor at x = 0.50, tapper on right side at x = 0.86 (allowed because right margin = 0.10 -> max 0.90)
+        let centerAnchor = makeContact(pathIndex: 1, x: 0.50, y: 0.50)
+        let rightTapper = makeContact(pathIndex: 2, x: 0.86, y: 0.50)
+        #expect(recognizer.processFrame(contacts: [centerAnchor], timestamp: 1.00) == nil)
+        #expect(recognizer.processFrame(contacts: [centerAnchor, rightTapper], timestamp: 1.08) == nil)
+        #expect(recognizer.processFrame(contacts: [centerAnchor], timestamp: 1.13) == .firstTapDetected)
+        #expect(recognizer.processFrame(contacts: [centerAnchor, rightTapper], timestamp: 1.21) == nil)
+        #expect(recognizer.processFrame(contacts: [centerAnchor], timestamp: 1.26) == .doubleTapTriggered)
+    }
 }
